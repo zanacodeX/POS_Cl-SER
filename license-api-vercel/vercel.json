@@ -1,0 +1,19 @@
+{
+  "functions": {
+    "api/**/*.js": {
+      "maxDuration": 15
+    }
+  },
+  "rewrites": [
+    { "source": "/api/validate.php", "destination": "/api/validate" },
+    { "source": "/api/register.php", "destination": "/api/register" },
+    { "source": "/api/deactivate.php", "destination": "/api/deactivate" },
+    { "source": "/api/setup.php", "destination": "/api/setup" },
+    { "source": "/api/admin/create-key.php", "destination": "/api/admin/create-key" },
+    { "source": "/api/admin/list.php", "destination": "/api/admin/list" },
+    { "source": "/api/admin/deactivate.php", "destination": "/api/admin/deactivate" },
+    { "source": "/api/admin/reactivate.php", "destination": "/api/admin/reactivate" },
+    { "source": "/api/admin/delete.php", "destination": "/api/admin/delete" },
+    { "source": "/api/admin/cleanup.php", "destination": "/api/admin/cleanup" }
+  ]
+}

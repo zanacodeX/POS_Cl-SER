@@ -1,0 +1,12 @@
+{
+  "name": "pos-license-api-vercel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pixel Art POS License API - Vercel serverless (TiDB Cloud)",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "mysql2": "^3.11.0"
+  }
+}
