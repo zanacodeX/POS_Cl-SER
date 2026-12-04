@@ -19,7 +19,7 @@ router.get('/dashboard', async (req, res) => {
     const productsResult = await query('SELECT COUNT(*) AS count FROM products WHERE active = 1');
     const lowStockResult = await query('SELECT COUNT(*) AS count FROM products WHERE active = 1 AND quantity <= low_stock_threshold');
     const topProducts = await query(
-      `SELECT oi.product_id, oi.product_name, SUM(oi.quantity) AS total_qty, SUM(oi.subtotal) AS total_sales
+      `SELECT oi.product_id, oi.product_name, SUM(COALESCE(oi.base_quantity, oi.quantity)) AS total_qty, SUM(oi.subtotal) AS total_sales
        FROM order_items oi
        JOIN orders o ON o.id = oi.order_id
        WHERE DATE(o.created_at) = ? AND o.status = 'completed'

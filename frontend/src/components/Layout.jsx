@@ -30,25 +30,25 @@ export default function Layout({ children }) {
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-gray-100">
       <header className="bg-[#1a1a2e] text-white shadow-lg">
-        <div className="flex items-center justify-between px-4 h-14">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between gap-2 px-4 h-14">
+          <div className="flex items-center gap-3 shrink-0">
             <button
               onClick={() => setMenuOpen(!menuOpen)}
               className="lg:hidden p-2 hover:bg-white/10 rounded-lg text-xl"
             >
               ☰
             </button>
-            <h1 className="text-lg font-bold tracking-wider">Pixel Art</h1>
-            <span className="hidden sm:inline text-xs text-gray-400">POS System</span>
+            <h1 className="text-lg font-bold tracking-wider whitespace-nowrap">Pixel Art</h1>
+            <span className="hidden sm:inline text-xs text-gray-400 whitespace-nowrap">POS System</span>
           </div>
 
-          <nav className="hidden lg:flex items-center gap-1">
+          <nav className="hidden lg:flex items-center gap-1 flex-1 min-w-0 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
             {visibleItems.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 className={({ isActive }) =>
-                  `px-3 py-2 text-sm rounded-lg transition-colors ${
+                  `px-3 py-2 text-sm rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     isActive
                       ? 'bg-[#6C63FF]/20 text-[#6C63FF] font-semibold'
                       : 'text-gray-300 hover:bg-white/10 hover:text-white'
@@ -61,7 +61,7 @@ export default function Layout({ children }) {
             ))}
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <div className="text-right hidden sm:block">
               <p className="text-sm font-medium text-gray-200">{user?.full_name || user?.username}</p>
               <span

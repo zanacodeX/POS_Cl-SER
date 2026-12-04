@@ -3,6 +3,7 @@ const router = express.Router();
 const { v4: uuidv4 } = require('uuid');
 const { query, transaction } = require('../config/db');
 const { verifyToken } = require('../middleware/auth');
+const { roundQty, round2, resolveItemUnit } = require('../services/units');
 
 router.use(verifyToken);
 
@@ -88,20 +89,27 @@ router.post('/', async (req, res) => {
     const poItems = [];
 
     for (const item of items) {
-      if (!item.product_id || !item.quantity || item.quantity <= 0 || !item.unit_cost || item.unit_cost <= 0) {
+      const qty = roundQty(item.quantity);
+      if (!item.product_id || !qty || qty <= 0 || !item.unit_cost || item.unit_cost <= 0) {
         return res.status(400).json({ error: 'Each item must have product_id, quantity, and unit_cost.' });
       }
-      const products = await query('SELECT id, name FROM products WHERE id = ?', [item.product_id]);
+      const products = await query('SELECT id, name, cost, unit_type, base_unit FROM products WHERE id = ?', [item.product_id]);
       if (products.length === 0) {
         return res.status(404).json({ error: `Product id ${item.product_id} not found.` });
       }
       const product = products[0];
-      const itemSubtotal = parseFloat((item.unit_cost * item.quantity).toFixed(2));
+      const unit = await resolveItemUnit(query, product, item.unit_id);
+      const factor = roundQty(unit.factor) || 1;
+      const baseQty = roundQty(qty * factor);
+      const itemSubtotal = round2(item.unit_cost * qty);
       subtotal += itemSubtotal;
       poItems.push({
         product_id: product.id,
         product_name: product.name,
-        quantity: item.quantity,
+        quantity: qty,
+        unit_label: unit.label,
+        unit_factor: factor,
+        base_quantity: baseQty,
         unit_cost: item.unit_cost,
         subtotal: itemSubtotal
       });
@@ -119,8 +127,8 @@ router.post('/', async (req, res) => {
       const poId = orderResult.insertId;
       for (const pi of poItems) {
         await conn.query(
-          'INSERT INTO purchase_order_items (po_id, product_id, product_name, quantity, unit_cost, subtotal) VALUES (?, ?, ?, ?, ?, ?)',
-          [poId, pi.product_id, pi.product_name, pi.quantity, pi.unit_cost, pi.subtotal]
+          'INSERT INTO purchase_order_items (po_id, product_id, product_name, quantity, unit_label, unit_factor, base_quantity, unit_cost, subtotal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [poId, pi.product_id, pi.product_name, pi.quantity, pi.unit_label, pi.unit_factor, pi.base_quantity, pi.unit_cost, pi.subtotal]
         );
       }
       const [orderRows] = await conn.query('SELECT * FROM purchase_orders WHERE id = ?', [poId]);
@@ -149,15 +157,27 @@ router.post('/:id/receive', async (req, res) => {
 
     await transaction(async (conn) => {
       for (const item of items) {
+        const factor = Number(item.unit_factor) > 0 ? Number(item.unit_factor) : 1;
+        const baseQty = item.base_quantity !== null && item.base_quantity !== undefined
+          ? roundQty(item.base_quantity)
+          : roundQty(Number(item.quantity || 0) * factor);
+        const perBaseCost = factor > 1 ? round2(Number(item.unit_cost || 0) / factor) : round2(Number(item.unit_cost || 0));
+
         if (item.product_id) {
           await conn.query(
             'UPDATE products SET quantity = quantity + ?, cost = ? WHERE id = ?',
-            [item.quantity, item.unit_cost, item.product_id]
+            [baseQty, perBaseCost, item.product_id]
           );
         } else {
+          const unitLabel = item.unit_label || 'pcs';
+          const [ins] = await conn.query(
+            'INSERT INTO products (name, quantity, cost, price, base_unit) VALUES (?, ?, ?, ?, ?)',
+            [item.product_name, baseQty, perBaseCost, 0, unitLabel]
+          );
           await conn.query(
-            'INSERT INTO products (name, quantity, cost) VALUES (?, ?, ?)',
-            [item.product_name, item.quantity, item.unit_cost]
+            `INSERT INTO product_units (product_id, label, factor, price, cost, allow_decimal, is_default, sort_order)
+             VALUES (?, ?, 1, 0, ?, 0, 1, 0)`,
+            [ins.insertId, unitLabel, perBaseCost]
           );
         }
       }

@@ -14,10 +14,11 @@ function printReceipt(orderData) {
   if (orderData.items && orderData.items.length > 0) {
     for (const item of orderData.items) {
       const name = (item.product_name || 'Item').padEnd(20);
-      const qty = item.quantity || 0;
+      const qty = Number(item.quantity || 0);
+      const qtyText = `${Number.isInteger(qty) ? qty : qty.toFixed(3)}${item.unit_label ? ' ' + item.unit_label : ''}`;
       const price = parseFloat(item.unit_price || 0).toFixed(2);
       const total = parseFloat(item.subtotal || 0).toFixed(2);
-      console.log(`${name} x${qty}  @${price}`);
+      console.log(`${name} x${qtyText}  @${price}`);
       console.log(`  ${' '.repeat(20)}${total}`);
     }
   }

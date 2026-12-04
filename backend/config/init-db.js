@@ -44,6 +44,18 @@ async function initDatabase() {
       await conn.query(`ALTER TABLE \`${table}\` MODIFY COLUMN \`${column}\` ${enumDef}`);
     }
   }
+  async function modifyColumnType(table, column, typeDef) {
+    const [rows] = await conn.query(
+      `SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+      [DB_NAME, table, column]
+    );
+    if (rows.length === 0) return;
+    const wanted = typeDef.split(/\s+/)[0].toLowerCase();
+    const current = (rows[0].COLUMN_TYPE || '').toLowerCase();
+    if (current !== wanted) {
+      await conn.query(`ALTER TABLE \`${table}\` MODIFY COLUMN \`${column}\` ${typeDef}`);
+    }
+  }
   await addColumnIfMissing('products', 'batch_no', "`batch_no` VARCHAR(50) AFTER `category_id`");
   await addColumnIfMissing('products', 'expiry_date', "`expiry_date` DATE AFTER `batch_no`");
   await addColumnIfMissing('products', 'mfg_date', "`mfg_date` DATE AFTER `expiry_date`");
@@ -60,7 +72,26 @@ async function initDatabase() {
   await modifyEnum('orders', 'payment_method', "ENUM('cash','card','transfer','credit') DEFAULT 'cash'");
   await addColumnIfMissing('products', 'bundle_qty', "`bundle_qty` INT DEFAULT NULL AFTER `discount_valid_to`");
   await addColumnIfMissing('products', 'bundle_price', "`bundle_price` DECIMAL(10,2) DEFAULT NULL AFTER `bundle_qty`");
-  // Ensure product_price_tiers table exists (already in schema.sql with IF NOT EXISTS)
+
+  // Weight / unit based selling support
+  await addColumnIfMissing('products', 'unit_type', "`unit_type` ENUM('unit','loose','dual','pack','multi') DEFAULT 'unit' AFTER `cost`");
+  await addColumnIfMissing('products', 'base_unit', "`base_unit` VARCHAR(20) DEFAULT 'pcs' AFTER `unit_type`");
+  await addColumnIfMissing('order_items', 'unit_label', "`unit_label` VARCHAR(20) DEFAULT NULL AFTER `product_name`");
+  await addColumnIfMissing('order_items', 'unit_factor', "`unit_factor` DECIMAL(12,3) DEFAULT 1 AFTER `unit_label`");
+  await addColumnIfMissing('order_items', 'base_quantity', "`base_quantity` DECIMAL(12,3) DEFAULT NULL AFTER `unit_factor`");
+  await addColumnIfMissing('purchase_order_items', 'unit_label', "`unit_label` VARCHAR(20) DEFAULT NULL AFTER `product_name`");
+  await addColumnIfMissing('purchase_order_items', 'unit_factor', "`unit_factor` DECIMAL(12,3) DEFAULT 1 AFTER `unit_label`");
+  await addColumnIfMissing('purchase_order_items', 'base_quantity', "`base_quantity` DECIMAL(12,3) DEFAULT NULL AFTER `unit_factor`");
+
+  await modifyColumnType('products', 'quantity', 'DECIMAL(12,3) DEFAULT 0');
+  await modifyColumnType('products', 'low_stock_threshold', 'DECIMAL(12,3) DEFAULT 5');
+  await modifyColumnType('products', 'discount_min_qty', 'DECIMAL(12,3) DEFAULT 1');
+  await modifyColumnType('products', 'bundle_qty', 'DECIMAL(12,3) DEFAULT NULL');
+  await modifyColumnType('product_price_tiers', 'min_qty', 'DECIMAL(12,3) NOT NULL');
+  await modifyColumnType('product_price_tiers', 'max_qty', 'DECIMAL(12,3) DEFAULT NULL');
+  await modifyColumnType('order_items', 'quantity', 'DECIMAL(12,3) NOT NULL');
+  await modifyColumnType('purchase_order_items', 'quantity', 'DECIMAL(12,3) NOT NULL');
+  // Ensure product_units / product_price_tiers tables exist (already in schema.sql with IF NOT EXISTS)
 
   // Track schema version for one-time cleanups
   await conn.query(
@@ -79,6 +110,16 @@ async function initDatabase() {
       `INSERT INTO db_version (id, version) VALUES (1, 2) ON DUPLICATE KEY UPDATE version = 2`
     );
   }
+
+  // Backfill a default selling unit for products that have none (older installs)
+  await conn.query(
+    `INSERT INTO product_units (product_id, label, factor, price, cost, allow_decimal, is_default, sort_order)
+     SELECT p.id, COALESCE(NULLIF(p.base_unit, ''), 'pcs'), 1, p.price, COALESCE(p.cost, 0),
+            CASE WHEN p.unit_type = 'loose' THEN 1 ELSE 0 END, 1, 0
+     FROM products p
+     LEFT JOIN product_units pu ON pu.product_id = p.id
+     WHERE pu.id IS NULL`
+  );
 
   // Seed default users
   const hash = await bcrypt.hash('admin123', 10);

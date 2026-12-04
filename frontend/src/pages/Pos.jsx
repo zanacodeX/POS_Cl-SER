@@ -5,6 +5,33 @@ import NumericPad from '../components/NumericPad'
 import client from '../api/client'
 import dayjs from 'dayjs'
 
+const unitListFor = (product) => {
+  if (Array.isArray(product.units) && product.units.length > 0) return product.units
+  return [{
+    id: null,
+    label: product.base_unit || 'pcs',
+    factor: 1,
+    price: product.price,
+    cost: product.cost || 0,
+    allow_decimal: product.unit_type === 'loose' ? 1 : 0,
+    is_default: 1
+  }]
+}
+
+const defaultUnitFor = (product) => {
+  const units = unitListFor(product)
+  return units.find((u) => Number(u.is_default) === 1) || units[0]
+}
+
+const DECIMAL_UNIT_LABELS = new Set(['kg', 'g', 'mg', 'l', 'liter', 'litre', 'ml', 'lb', 'oz'])
+const isDecimalUnit = (unit, product) => {
+  if (Number(unit.allow_decimal) === 1) return true
+  const label = String(unit.label || '').trim().toLowerCase()
+  if (DECIMAL_UNIT_LABELS.has(label)) return true
+  if (!label) return DECIMAL_UNIT_LABELS.has(String(product?.base_unit || '').trim().toLowerCase())
+  return false
+}
+
 export default function Pos() {
   const [cartItems, setCartItems] = useState([])
   const [customerQuery, setCustomerQuery] = useState('')
@@ -22,6 +49,8 @@ export default function Pos() {
   const [completeModal, setCompleteModal] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [showReceipt, setShowReceipt] = useState(false)
+  const [unitPickerProduct, setUnitPickerProduct] = useState(null)
+  const [qtyEntry, setQtyEntry] = useState(null)
   const receiptRef = useRef(null)
 
   const subtotal = cartItems.reduce((sum, item) => sum + parseFloat(item.price) * item.qty, 0)
@@ -82,36 +111,111 @@ export default function Pos() {
       return {
         ...item,
         lineDiscount: calcLineDiscount({ ...item }),
-        effectiveUnitPrice: effectiveTotal / item.qty
+        effectiveUnitPrice: item.qty ? effectiveTotal / item.qty : 0
       }
     })
 
-  const handleProductSelect = useCallback((product) => {
+  const addProductUnit = useCallback((product, unit, qty = 1) => {
+    const unitId = unit.id || null
+    const key = `${product.id}::${unitId || unit.label}`
+    const allowDecimal = isDecimalUnit(unit, product)
+    const addQty = Number(qty) > 0 ? Number(qty) : 1
+    const cartItem = {
+      ...product,
+      id: product.id,
+      key,
+      unit_id: unitId,
+      unit_label: unit.label,
+      unit_factor: parseFloat(unit.factor) || 1,
+      allow_decimal: allowDecimal,
+      price: parseFloat(unit.price),
+      cost: parseFloat(unit.cost !== undefined && unit.cost !== null ? unit.cost : product.cost) || 0,
+      qty: addQty,
+      lineDiscount: 0
+    }
     setCartItems((prev) => {
-      const existing = prev.find((item) => item.id === product.id)
+      const existing = prev.find((item) => item.key === key)
       if (existing) {
         return recalcDiscounts(prev.map((item) =>
-          item.id === product.id ? { ...item, qty: item.qty + 1 } : item
+          item.key === key ? { ...item, qty: Number(item.qty) + addQty } : item
         ))
       }
-      return recalcDiscounts([...prev, { ...product, qty: 1, lineDiscount: 0 }])
+      return recalcDiscounts([...prev, cartItem])
     })
+    setUnitPickerProduct(null)
+    setQtyEntry(null)
   }, [])
 
-  const handleUpdateQty = (productId, qty) => {
-    if (qty < 1) {
-      handleRemove(productId)
+  const requestAddUnit = useCallback((product, unit) => {
+    const allowDecimal = isDecimalUnit(unit, product)
+    const multiUnit = unitListFor(product).length > 1
+    if (allowDecimal || multiUnit) {
+      setUnitPickerProduct(null)
+      setQtyEntry({ product, unit, qty: '1', allowDecimal })
+      return
+    }
+    addProductUnit(product, unit)
+  }, [addProductUnit])
+
+  const handleProductSelect = useCallback((product) => {
+    if (product.matched_unit) {
+      requestAddUnit(product, product.matched_unit)
+      return
+    }
+    const units = unitListFor(product)
+    if (units.length > 1) {
+      setUnitPickerProduct({ product, units })
+      return
+    }
+    requestAddUnit(product, units[0])
+  }, [requestAddUnit])
+
+  const handleUpdateQty = (key, qty) => {
+    if (!qty || qty <= 0) {
+      handleRemove(key)
       return
     }
     setCartItems((prev) =>
       recalcDiscounts(prev.map((item) =>
-        item.id === productId ? { ...item, qty } : item
+        item.key === key ? { ...item, qty } : item
       ))
     )
   }
 
-  const handleRemove = (productId) => {
-    setCartItems((prev) => prev.filter((item) => item.id !== productId))
+  const handleChangeUnit = (key, unitValue) => {
+    setCartItems((prev) => {
+      const item = prev.find((i) => (i.key || i.id) === key)
+      if (!item) return prev
+      const unitOptions = unitListFor(item)
+      const target = unitOptions.find((u) => String(u.id || u.label) === String(unitValue))
+      if (!target) return prev
+      const newFactor = parseFloat(target.factor) || 1
+      const newQty = 1
+      const newKey = `${item.id}::${target.id || target.label}`
+      const updated = {
+        ...item,
+        key: newKey,
+        unit_id: target.id || null,
+        unit_label: target.label,
+        unit_factor: newFactor,
+        allow_decimal: isDecimalUnit(target, item),
+        price: parseFloat(target.price),
+        cost: parseFloat(target.cost !== undefined && target.cost !== null ? target.cost : item.cost) || 0,
+        qty: newQty
+      }
+      const withoutOld = prev.filter((i) => (i.key || i.id) !== key)
+      const existing = withoutOld.find((i) => (i.key || i.id) === newKey)
+      if (existing) {
+        return recalcDiscounts(withoutOld.map((i) =>
+          (i.key || i.id) === newKey ? { ...i, qty: Number(i.qty) + newQty } : i
+        ))
+      }
+      return recalcDiscounts(prev.map((i) => ((i.key || i.id) === key ? updated : i)))
+    })
+  }
+
+  const handleRemove = (key) => {
+    setCartItems((prev) => prev.filter((item) => item.key !== key))
   }
 
   useEffect(() => {
@@ -182,6 +286,7 @@ export default function Pos() {
       const payload = {
         items: cartItems.map((item) => ({
           product_id: item.id,
+          unit_id: item.unit_id || undefined,
           quantity: item.qty,
           price: item.price,
           line_discount: item.lineDiscount || 0,
@@ -270,14 +375,15 @@ export default function Pos() {
                   {completeModal.items?.map((item, idx) => {
                     const lineDisc = parseFloat(item.line_discount || 0)
                     const unitPrice = parseFloat(item.unit_price)
-                    const qty = item.quantity
+                    const qty = Number(item.quantity)
+                    const qtyText = `${Number.isInteger(qty) ? qty : qty.toFixed(3)}${item.unit_label ? ' ' + item.unit_label : ''}`
                     const discountedTotal = unitPrice * qty - lineDisc
                     return (
                       <tr key={idx} className="border-b border-dashed border-gray-100">
                         <td className="py-1.5 pr-1">
                           <p className="font-medium text-gray-800 truncate max-w-[80px]">{item.product_name || item.name}</p>
                         </td>
-                        <td className="text-center py-1.5 text-gray-700">{qty}</td>
+                        <td className="text-center py-1.5 text-gray-700">{qtyText}</td>
                         <td className="text-right py-1.5 text-gray-600">
                           {lineDisc > 0
                             ? <><span className="line-through text-gray-300">Rs.{unitPrice.toFixed(2)}</span><br /><span className="text-green-600">Rs.{(discountedTotal / qty).toFixed(2)}</span></>
@@ -377,6 +483,7 @@ export default function Pos() {
           <Cart
             items={cartItems}
             onUpdateQty={handleUpdateQty}
+            onChangeUnit={handleChangeUnit}
             onRemove={handleRemove}
             onClear={handleClear}
           />
@@ -584,6 +691,120 @@ export default function Pos() {
           </button>
         </div>
       </div>
+
+      {unitPickerProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={() => setUnitPickerProduct(null)}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
+            <div className="flex justify-between items-center mb-1">
+              <h2 className="text-lg font-bold text-gray-800">{unitPickerProduct.product.name}</h2>
+              <button onClick={() => setUnitPickerProduct(null)} className="text-gray-400 hover:text-gray-600 text-2xl">&times;</button>
+            </div>
+            <p className="text-sm text-gray-500 mb-4">Choose the selling unit</p>
+            <div className="space-y-2">
+              {unitPickerProduct.units.map((u) => (
+                <button
+                  key={u.id || u.label}
+                  onClick={() => requestAddUnit(unitPickerProduct.product, u)}
+                  className="w-full flex items-center justify-between px-4 py-3 border border-gray-200 rounded-xl hover:border-[#6C63FF] hover:bg-purple-50 text-left"
+                >
+                  <div>
+                    <p className="font-semibold text-gray-800">{u.label}</p>
+                    {Number(u.factor) !== 1 && (
+                      <p className="text-xs text-gray-400">1 {u.label} = {Number(u.factor)} {unitPickerProduct.product.base_unit || 'pcs'}</p>
+                    )}
+                    {Number(u.allow_decimal) === 1 && <p className="text-[11px] text-green-600">type weight / decimal qty</p>}
+                    <p className="text-[11px] text-gray-400">
+                      Stock: {unitPickerProduct.product.quantity} {unitPickerProduct.product.base_unit || 'pcs'}
+                      {(() => {
+                        const factors = (unitPickerProduct.product.units || []).map((x) => Number(x.factor) || 1)
+                        const size = factors.length ? Math.max(1, ...factors) : 1
+                        if (size <= 1) return null
+                        const qty = Number(unitPickerProduct.product.quantity) || 0
+                        const packs = Math.floor(qty / size)
+                        const loose = Number((qty - packs * size).toFixed(3))
+                        return <span> ({packs} pack + {loose} pcs)</span>
+                      })()}
+                    </p>
+                  </div>
+                  <p className="font-bold text-[#6C63FF]">Rs. {parseFloat(u.price).toFixed(2)}<span className="block text-[10px] text-gray-400 font-normal">per {u.label}</span></p>
+                </button>
+              ))}
+            </div>
+            <button onClick={() => setUnitPickerProduct(null)} className="mt-4 w-full h-10 border border-gray-300 rounded-lg text-gray-600 hover:bg-gray-50 text-sm">Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {qtyEntry && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={() => setQtyEntry(null)}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6" onClick={(e) => e.stopPropagation()}>
+            <div className="flex justify-between items-center mb-1">
+              <h2 className="text-lg font-bold text-gray-800">{qtyEntry.product.name}</h2>
+              <button onClick={() => setQtyEntry(null)} className="text-gray-400 hover:text-gray-600 text-2xl">&times;</button>
+            </div>
+            <p className="text-sm text-gray-500 mb-3">Enter quantity in <span className="font-semibold text-gray-700">{qtyEntry.unit.label}</span></p>
+            <div className="flex items-center justify-center gap-2 mb-2">
+              {!qtyEntry.allowDecimal && (
+                <button
+                  type="button"
+                  onClick={() => setQtyEntry({ ...qtyEntry, qty: String(Math.max(1, (Number(qtyEntry.qty) || 0) - 1)) })}
+                  className="w-12 h-14 flex items-center justify-center bg-gray-100 hover:bg-gray-200 active:bg-gray-300 rounded-lg text-2xl font-bold transition-colors"
+                >
+                  −
+                </button>
+              )}
+              <input
+                type="number"
+                autoFocus
+                value={qtyEntry.qty}
+                onChange={(e) => setQtyEntry({ ...qtyEntry, qty: e.target.value })}
+                step={qtyEntry.allowDecimal ? '0.001' : '1'}
+                min={qtyEntry.allowDecimal ? '0.001' : '1'}
+                className="flex-1 min-w-0 h-14 px-3 border border-gray-300 rounded-lg text-2xl text-center font-semibold focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
+              />
+              <span className="text-gray-600 font-medium">{qtyEntry.unit.label}</span>
+              {!qtyEntry.allowDecimal && (
+                <button
+                  type="button"
+                  onClick={() => setQtyEntry({ ...qtyEntry, qty: String((Number(qtyEntry.qty) || 0) + 1) })}
+                  className="w-12 h-14 flex items-center justify-center bg-gray-100 hover:bg-gray-200 active:bg-gray-300 rounded-lg text-2xl font-bold transition-colors"
+                >
+                  +
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1 mb-3">
+              {(qtyEntry.allowDecimal ? [0.1, 0.25, 0.5, 1, 2, 5] : [1, 2, 3, 5, 10]).map((v) => (
+                <button
+                  key={v}
+                  onClick={() => setQtyEntry({ ...qtyEntry, qty: String(v) })}
+                  className="px-3 py-1.5 text-xs bg-gray-100 hover:bg-gray-200 rounded-lg font-medium"
+                >
+                  {v} {qtyEntry.unit.label}
+                </button>
+              ))}
+            </div>
+            <div className="text-sm text-gray-600 space-y-0.5 mb-4">
+              <p>Price: Rs. {parseFloat(qtyEntry.unit.price).toFixed(2)} per {qtyEntry.unit.label}</p>
+              <p className="font-semibold text-gray-800">
+                Total: Rs. {(parseFloat(qtyEntry.unit.price) * (parseFloat(qtyEntry.qty) || 0)).toFixed(2)}
+              </p>
+              {Number(qtyEntry.unit.factor) !== 1 && (
+                <p className="text-xs text-gray-400">
+                  Stock: {(parseFloat(qtyEntry.qty) || 0) * Number(qtyEntry.unit.factor)} {qtyEntry.product.base_unit || 'pcs'}
+                </p>
+              )}
+            </div>
+            <button
+              onClick={() => addProductUnit(qtyEntry.product, qtyEntry.unit, parseFloat(qtyEntry.qty) || 0)}
+              className="w-full h-12 bg-[#10b981] hover:bg-[#059669] text-white font-bold rounded-xl"
+            >
+              Add to Cart
+            </button>
+            <button onClick={() => setQtyEntry(null)} className="mt-2 w-full h-10 border border-gray-300 rounded-lg text-gray-600 hover:bg-gray-50 text-sm">Cancel</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

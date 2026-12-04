@@ -105,8 +105,25 @@ export default function ProductSearch({ onProductSelect }) {
                 <p className="text-xs text-gray-500">{product.barcode}</p>
               </div>
               <div className="text-right">
-                <p className="font-semibold text-[#6C63FF]">Rs. {parseFloat(product.price).toFixed(2)}</p>
-                <p className="text-xs text-gray-400">Stock: {product.quantity}</p>
+                <p className="font-semibold text-[#6C63FF]">
+                  Rs. {parseFloat(product.price).toFixed(2)}
+                  <span className="text-xs text-gray-400 font-normal"> / {product.base_unit || 'pcs'}</span>
+                </p>
+                <p className="text-xs text-gray-400">
+                  Stock: {product.quantity} {product.base_unit || ''}
+                  {(() => {
+                    const factors = (product.units || []).map((u) => Number(u.factor) || 1)
+                    const size = factors.length ? Math.max(1, ...factors) : 1
+                    if (product.unit_type !== 'pack' || size <= 1) return null
+                    const qty = Number(product.quantity) || 0
+                    const packs = Math.floor(qty / size)
+                    const loose = Number((qty - packs * size).toFixed(3))
+                    return <span> ({packs} pack + {loose} pcs)</span>
+                  })()}
+                </p>
+                {product.units && product.units.length > 1 && (
+                  <p className="text-[10px] text-gray-400">{product.units.length} selling units</p>
+                )}
               </div>
             </button>
           ))}

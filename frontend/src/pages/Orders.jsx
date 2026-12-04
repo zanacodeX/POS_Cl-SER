@@ -209,15 +209,23 @@ export default function Orders() {
                 </tr>
               </thead>
               <tbody>
-                {(selectedOrder.items || []).map((item, idx) => (
-                  <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-gray-50'}>
-                    <td className="py-2 px-2 text-gray-800">{item.product_name || item.name}</td>
-                    <td className="py-2 px-2 text-center text-gray-600">{item.quantity}</td>
-                    <td className="py-2 px-2 text-right text-gray-600">Rs. {parseFloat(item.price).toFixed(2)}</td>
-                    <td className="py-2 px-2 text-right text-green-600">Rs. {parseFloat(item.profit || 0).toFixed(2)}</td>
-                    <td className="py-2 px-2 text-right font-medium">Rs. {(parseFloat(item.price) * item.quantity).toFixed(2)}</td>
-                  </tr>
-                ))}
+                {(selectedOrder.items || []).map((item, idx) => {
+                  const qty = Number(item.quantity)
+                  const qtyText = `${Number.isInteger(qty) ? qty : qty.toFixed(3)}${item.unit_label ? ' ' + item.unit_label : ''}`
+                  const price = parseFloat(item.unit_price ?? item.price ?? 0)
+                  const subtotal = item.subtotal !== undefined && item.subtotal !== null
+                    ? parseFloat(item.subtotal)
+                    : price * qty
+                  return (
+                    <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-gray-50'}>
+                      <td className="py-2 px-2 text-gray-800">{item.product_name || item.name}</td>
+                      <td className="py-2 px-2 text-center text-gray-600">{qtyText}</td>
+                      <td className="py-2 px-2 text-right text-gray-600">Rs. {price.toFixed(2)}</td>
+                      <td className="py-2 px-2 text-right text-green-600">Rs. {parseFloat(item.profit || 0).toFixed(2)}</td>
+                      <td className="py-2 px-2 text-right font-medium">Rs. {subtotal.toFixed(2)}</td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
             {selectedOrder.discount > 0 && (

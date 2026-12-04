@@ -3,6 +3,7 @@ const router = express.Router();
 const { v4: uuidv4 } = require('uuid');
 const { query, transaction } = require('../config/db');
 const { verifyToken } = require('../middleware/auth');
+const { roundQty, round2, isIntegerQty, isDecimalUnit, resolveItemUnit } = require('../services/units');
 
 router.use(verifyToken);
 
@@ -25,28 +26,46 @@ router.post('/', async (req, res) => {
     let subtotal = 0;
     const orderItems = [];
     for (const item of items) {
-      if (!item.product_id || !item.quantity || item.quantity <= 0) {
+      const qty = roundQty(item.quantity);
+      if (!item.product_id || !qty || qty <= 0) {
         return res.status(400).json({ error: 'Each item must have a valid product_id and quantity.' });
       }
-      const products = await query('SELECT id, name, price, cost, quantity FROM products WHERE id = ? AND active = 1', [item.product_id]);
+      const products = await query(
+        'SELECT id, name, price, cost, quantity, unit_type, base_unit FROM products WHERE id = ? AND active = 1',
+        [item.product_id]
+      );
       if (products.length === 0) {
         return res.status(404).json({ error: `Product id ${item.product_id} not found.` });
       }
       const product = products[0];
-      if (product.quantity < item.quantity) {
-        return res.status(400).json({ error: `Insufficient stock for ${product.name}. Available: ${product.quantity}` });
+      const unit = await resolveItemUnit(query, product, item.unit_id);
+      const allowDecimal = isDecimalUnit(unit, product);
+      if (!allowDecimal && !isIntegerQty(qty)) {
+        return res.status(400).json({ error: `${product.name} is sold in whole ${unit.label} units.` });
       }
+      const factor = roundQty(unit.factor) || 1;
+      const baseQty = roundQty(qty * factor);
+      const available = roundQty(product.quantity);
+      if (available < baseQty) {
+        return res.status(400).json({ error: `Insufficient stock for ${product.name}. Available: ${available} ${product.base_unit || 'pcs'}` });
+      }
+      const unitPrice = round2(unit.price);
+      const unitCost = round2(unit.cost !== undefined && unit.cost !== null ? unit.cost : product.cost);
       const itemLineDiscount = parseFloat(item.line_discount) || 0;
-      const itemSubtotal = parseFloat((product.price * item.quantity).toFixed(2));
-      const itemCost = parseFloat((parseFloat(product.cost || 0) * item.quantity).toFixed(2));
-      const itemProfit = parseFloat((itemSubtotal - itemCost).toFixed(2));
+      const itemSubtotal = round2(unitPrice * qty);
+      const itemCost = round2(unitCost * qty);
+      const itemProfit = round2(itemSubtotal - itemCost);
       subtotal += itemSubtotal;
       orderItems.push({
         product_id: product.id,
         product_name: product.name,
-        quantity: item.quantity,
-        unit_price: product.price,
-        unit_cost: parseFloat(product.cost || 0),
+        quantity: qty,
+        unit_id: unit.id || null,
+        unit_label: unit.label,
+        unit_factor: factor,
+        base_quantity: baseQty,
+        unit_price: unitPrice,
+        unit_cost: unitCost,
         profit: itemProfit,
         subtotal: itemSubtotal,
         line_discount: itemLineDiscount
@@ -74,10 +93,10 @@ router.post('/', async (req, res) => {
       const orderId = orderResult.insertId;
       for (const oi of orderItems) {
         await conn.query(
-          'INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price, unit_cost, profit, subtotal, line_discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [orderId, oi.product_id, oi.product_name, oi.quantity, oi.unit_price, oi.unit_cost, oi.profit, oi.subtotal, oi.line_discount]
+          'INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_label, unit_factor, base_quantity, unit_price, unit_cost, profit, subtotal, line_discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [orderId, oi.product_id, oi.product_name, oi.quantity, oi.unit_label, oi.unit_factor, oi.base_quantity, oi.unit_price, oi.unit_cost, oi.profit, oi.subtotal, oi.line_discount]
         );
-        await conn.query('UPDATE products SET quantity = quantity - ? WHERE id = ?', [oi.quantity, oi.product_id]);
+        await conn.query('UPDATE products SET quantity = quantity - ? WHERE id = ?', [oi.base_quantity, oi.product_id]);
       }
       const dueAmount = parseFloat(Math.max(0, total - tendered).toFixed(2));
       if (dueAmount > 0 && customer_id) {
@@ -182,7 +201,12 @@ router.delete('/:id', async (req, res) => {
     await transaction(async (conn) => {
       const items = await conn.query('SELECT * FROM order_items WHERE order_id = ?', [req.params.id]);
       for (const item of items[0]) {
-        await conn.query('UPDATE products SET quantity = quantity + ? WHERE id = ?', [item.quantity, item.product_id]);
+        const restoreQty = item.base_quantity !== null && item.base_quantity !== undefined
+          ? roundQty(item.base_quantity)
+          : roundQty(Number(item.quantity || 0) * Number(item.unit_factor || 1));
+        if (item.product_id) {
+          await conn.query('UPDATE products SET quantity = quantity + ? WHERE id = ?', [restoreQty, item.product_id]);
+        }
       }
       await conn.query('DELETE FROM order_items WHERE order_id = ?', [req.params.id]);
       await conn.query('DELETE FROM orders WHERE id = ?', [req.params.id]);
@@ -207,7 +231,12 @@ router.post('/bulk-delete', async (req, res) => {
         ids
       );
       for (const item of items) {
-        await conn.query('UPDATE products SET quantity = quantity + ? WHERE id = ?', [item.quantity, item.product_id]);
+        const restoreQty = item.base_quantity !== null && item.base_quantity !== undefined
+          ? roundQty(item.base_quantity)
+          : roundQty(Number(item.quantity || 0) * Number(item.unit_factor || 1));
+        if (item.product_id) {
+          await conn.query('UPDATE products SET quantity = quantity + ? WHERE id = ?', [restoreQty, item.product_id]);
+        }
       }
       await conn.query(`DELETE FROM order_items WHERE order_id IN (${placeholders})`, ids);
       await conn.query(`DELETE FROM orders WHERE id IN (${placeholders})`, ids);

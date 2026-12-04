@@ -37,9 +37,99 @@ export default function Products() {
   const [form, setForm] = useState({
     barcode: '', name: '', category_id: '', price: '', cost: '', quantity: '', low_stock_threshold: '',
     batch_no: '', expiry_date: '', mfg_date: '', discount_type: '', discount_value: '', discount_min_qty: 1,
-    discount_valid_from: '', discount_valid_to: '', bundle_qty: '', bundle_price: ''
+    discount_valid_from: '', discount_valid_to: '', bundle_qty: '', bundle_price: '',
+    unit_type: 'unit', base_unit: 'pcs'
   })
   const [priceTiers, setPriceTiers] = useState([])
+  const [units, setUnits] = useState([])
+  const [packSize, setPackSize] = useState('')
+  const [packCount, setPackCount] = useState('')
+  const [looseItems, setLooseItems] = useState('')
+  const [itemPrice, setItemPrice] = useState('')
+  const [packPrice, setPackPrice] = useState('')
+
+  const resetPackFields = () => {
+    setPackSize('')
+    setPackCount('')
+    setLooseItems('')
+    setItemPrice('')
+    setPackPrice('')
+  }
+
+  const syncPack = (over = {}) => {
+    const size = over.size !== undefined ? over.size : packSize
+    const count = over.count !== undefined ? over.count : packCount
+    const loose = over.loose !== undefined ? over.loose : looseItems
+    const itemP = over.itemPrice !== undefined ? over.itemPrice : itemPrice
+    const packP = over.packPrice !== undefined ? over.packPrice : packPrice
+    const s = Number(size) || 0
+    const total = s > 0 ? (Number(count) || 0) * s + (Number(loose) || 0) : (Number(count) || 0)
+    setForm((f) => ({ ...f, unit_type: 'pack', base_unit: 'pcs', quantity: String(total) }))
+    if (s > 0) {
+      setUnits((prev) => {
+        const prevPack = prev.find((u) => u.label === 'pack')
+        const prevItem = prev.find((u) => u.label === 'item')
+        return [
+          { label: 'pack', factor: String(s), price: packP !== '' ? String(packP) : (itemP !== '' ? String((Number(itemP) * s).toFixed(2)) : ''), cost: prevPack?.cost || '', barcode: prevPack?.barcode || '', allow_decimal: false, is_default: true },
+          { label: 'item', factor: '1', price: itemP !== '' ? String(itemP) : (packP !== '' ? String((Number(packP) / s).toFixed(2)) : ''), cost: prevItem?.cost || '', barcode: prevItem?.barcode || '', allow_decimal: false, is_default: false }
+        ]
+      })
+      const defPrice = packP !== '' ? packP : (itemP !== '' ? (Number(itemP) * s).toFixed(2) : '')
+      if (defPrice !== '') setForm((f) => ({ ...f, price: defPrice }))
+    }
+  }
+
+  const handlePackSize = (v) => {
+    setPackSize(v)
+    syncPack({ size: v })
+  }
+
+  const handlePackCount = (v) => {
+    setPackCount(v)
+    syncPack({ count: v })
+  }
+
+  const handleLooseItems = (v) => {
+    setLooseItems(v)
+    syncPack({ loose: v })
+  }
+
+  const handleItemPrice = (v) => {
+    setItemPrice(v)
+    syncPack({ itemPrice: v })
+  }
+
+  const handlePackPrice = (v) => {
+    setPackPrice(v)
+    syncPack({ packPrice: v })
+  }
+
+  const emptyUnit = (label = '') => ({
+    label: label || form.base_unit || 'pcs', factor: 1, price: form.price || '',
+    cost: form.cost || '', barcode: '', allow_decimal: form.unit_type === 'loose', is_default: false
+  })
+
+  const updateUnit = (idx, field, value) => {
+    setUnits((prev) => prev.map((u, i) => (i === idx ? { ...u, [field]: value } : u)))
+  }
+
+  const onProductTypeChange = (type) => {
+    const baseByType = { unit: 'pcs', loose: 'kg', dual: 'kg', pack: 'pcs', multi: 'pcs' }
+    const nextBase = baseByType[type] || 'pcs'
+    setForm((f) => ({ ...f, unit_type: type, base_unit: nextBase }))
+    if (type === 'pack') {
+      resetPackFields()
+      setUnits([])
+      setForm((f) => ({ ...f, quantity: '' }))
+    }
+    if (type === 'loose') {
+      setUnits((prev) => {
+        const defaultIdx = prev.findIndex((u) => u.is_default)
+        const target = defaultIdx === -1 ? 0 : defaultIdx
+        return prev.map((u, i) => (i === target ? { ...u, allow_decimal: true } : u))
+      })
+    }
+  }
 
   const fetchProducts = useCallback(async () => {
     setLoading(true)
@@ -76,9 +166,12 @@ export default function Products() {
     setEditing(null)
     setForm({ barcode: '', name: '', category_id: '', price: '', cost: '', quantity: '', low_stock_threshold: '',
       batch_no: '', expiry_date: '', mfg_date: '', discount_type: '', discount_value: '', discount_min_qty: 1,
-      discount_valid_from: '', discount_valid_to: '', bundle_qty: '', bundle_price: ''
+      discount_valid_from: '', discount_valid_to: '', bundle_qty: '', bundle_price: '',
+      unit_type: 'unit', base_unit: 'pcs'
     })
     setPriceTiers([])
+    setUnits([])
+    resetPackFields()
     setShowModal(true)
   }
 
@@ -101,13 +194,47 @@ export default function Products() {
       discount_valid_from: product.discount_valid_from || '',
       discount_valid_to: product.discount_valid_to || '',
       bundle_qty: product.bundle_qty || '',
-      bundle_price: product.bundle_price || ''
+      bundle_price: product.bundle_price || '',
+      unit_type: product.unit_type || 'unit',
+      base_unit: product.base_unit || 'pcs'
     })
     try {
       const res = await client.get(`/products/${product.id}`)
       setPriceTiers(res.data.price_tiers || [])
+      const fetchedUnits = (res.data.units || []).map((u) => ({
+        label: u.label || '',
+        factor: u.factor ?? 1,
+        price: u.price ?? '',
+        cost: u.cost ?? '',
+        barcode: u.barcode || '',
+        allow_decimal: Number(u.allow_decimal) === 1,
+        is_default: Number(u.is_default) === 1
+      }))
+      setUnits(fetchedUnits)
+      if ((product.unit_type || '') === 'pack') {
+        const factors = fetchedUnits.map((u) => Number(u.factor) || 1)
+        const size = factors.length ? Math.max(1, ...factors) : 1
+        const qty = Number(res.data.quantity) || 0
+        if (size > 1) {
+          const packUnit = fetchedUnits.find((u) => Number(u.factor) === size)
+          const itemUnit = fetchedUnits.find((u) => Number(u.factor) === 1)
+          const count = Math.floor(qty / size)
+          const loose = Number((qty - count * size).toFixed(3))
+          setPackSize(String(size))
+          setPackCount(String(count))
+          setLooseItems(loose ? String(loose) : '')
+          setItemPrice(itemUnit ? String(itemUnit.price) : '')
+          setPackPrice(packUnit ? String(packUnit.price) : '')
+        } else {
+          resetPackFields()
+        }
+      } else {
+        resetPackFields()
+      }
     } catch {
       setPriceTiers([])
+      setUnits([])
+      resetPackFields()
     }
     setShowModal(true)
   }
@@ -115,23 +242,42 @@ export default function Products() {
   const handleSubmit = async (e) => {
     e.preventDefault()
     try {
+      const unitPayload = units.map((u, idx) => ({
+        label: u.label,
+        factor: u.factor !== '' && u.factor !== null ? parseFloat(u.factor) : 1,
+        price: u.price !== '' && u.price !== null ? parseFloat(u.price) : (parseFloat(form.price) || 0),
+        cost: u.cost !== '' && u.cost !== null ? parseFloat(u.cost) : (parseFloat(form.cost) || 0),
+        barcode: u.barcode || null,
+        allow_decimal: !!u.allow_decimal,
+        is_default: !!u.is_default,
+        sort_order: idx
+      }))
+      if (form.unit_type === 'loose' && unitPayload.length > 0 && !unitPayload.some((u) => u.allow_decimal)) {
+        const def = unitPayload.find((u) => u.is_default) || unitPayload[0]
+        def.allow_decimal = true
+      }
+      const defaultUnit = unitPayload.find((u) => u.is_default) || unitPayload[0]
+      const effectivePrice = defaultUnit ? defaultUnit.price : (parseFloat(form.price) || 0)
       const payload = {
         ...form,
-        price: parseFloat(form.price),
-        cost: form.cost ? parseFloat(form.cost) : undefined,
-        quantity: parseInt(form.quantity),
-        low_stock_threshold: form.low_stock_threshold ? parseInt(form.low_stock_threshold) : undefined,
+        price: effectivePrice,
+        cost: form.cost !== '' ? parseFloat(form.cost) : undefined,
+        quantity: form.quantity !== '' ? parseFloat(form.quantity) : 0,
+        low_stock_threshold: form.low_stock_threshold !== '' ? parseFloat(form.low_stock_threshold) : undefined,
         category_id: form.category_id ? parseInt(form.category_id) : null,
         batch_no: form.batch_no || null,
         expiry_date: form.expiry_date || null,
         mfg_date: form.mfg_date || null,
         discount_type: form.discount_type || null,
         discount_value: form.discount_value ? parseFloat(form.discount_value) : null,
-        discount_min_qty: form.discount_min_qty ? parseInt(form.discount_min_qty) : null,
+        discount_min_qty: form.discount_min_qty !== '' ? parseFloat(form.discount_min_qty) : null,
         discount_valid_from: form.discount_valid_from || null,
         discount_valid_to: form.discount_valid_to || null,
-        bundle_qty: form.bundle_qty ? parseInt(form.bundle_qty) : null,
-        bundle_price: form.bundle_price ? parseFloat(form.bundle_price) : null
+        bundle_qty: form.bundle_qty !== '' ? parseFloat(form.bundle_qty) : null,
+        bundle_price: form.bundle_price ? parseFloat(form.bundle_price) : null,
+        unit_type: form.unit_type,
+        base_unit: form.base_unit || 'pcs',
+        units: unitPayload
       }
       if (editing) {
         await client.put(`/products/${editing.id}`, payload)
@@ -346,11 +492,23 @@ export default function Products() {
                     <td className="py-3 px-3 text-gray-500">{product.category_name || '-'}</td>
                     <td className="py-3 px-3 text-xs text-gray-500">{product.batch_no || '-'}</td>
                     <td className="py-3 px-3 text-xs text-gray-500">{product.expiry_date ? dayjs(product.expiry_date).format('DD/MM/YY') : '-'}</td>
-                    <td className="py-3 px-3 text-right font-medium text-gray-800">Rs. {parseFloat(product.price).toFixed(2)}</td>
+                    <td className="py-3 px-3 text-right font-medium text-gray-800">
+                      Rs. {parseFloat(product.price).toFixed(2)}
+                      <span className="block text-xs text-gray-400 font-normal">per {product.base_unit || 'pcs'}</span>
+                    </td>
                     <td className="py-3 px-3 text-right">
-                      <span className={`font-medium ${parseInt(product.quantity) <= parseInt(product.low_stock_threshold || 0) ? 'text-red-500' : 'text-gray-700'}`}>
-                        {product.quantity}
+                      <span className={`font-medium ${parseFloat(product.quantity) <= parseFloat(product.low_stock_threshold || 0) ? 'text-red-500' : 'text-gray-700'}`}>
+                        {product.quantity} <span className="text-xs text-gray-400">{product.base_unit || ''}</span>
                       </span>
+                      {(() => {
+                        const factors = (product.units || []).map((u) => Number(u.factor) || 1)
+                        const size = factors.length ? Math.max(1, ...factors) : 1
+                        if (product.unit_type !== 'pack' || size <= 1) return null
+                        const qty = Number(product.quantity) || 0
+                        const packs = Math.floor(qty / size)
+                        const loose = Number((qty - packs * size).toFixed(3))
+                        return <span className="block text-[10px] text-gray-400">{packs} pack + {loose} pcs</span>
+                      })()}
                     </td>
                     <td className="py-3 px-3 text-center whitespace-nowrap">
                       <button onClick={() => openEdit(product)} className="px-3 py-1.5 text-sm text-blue-600 hover:bg-blue-50 rounded-lg">Edit</button>
@@ -395,15 +553,15 @@ export default function Products() {
               <button onClick={() => setShowModal(false)} className="text-gray-400 hover:text-gray-600 text-2xl">&times;</button>
             </div>
             <form onSubmit={handleSubmit} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
                   <label className="block text-sm font-medium text-gray-600 mb-1">Barcode / SKU</label>
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={form.barcode}
                       onChange={(e) => setForm({ ...form, barcode: e.target.value })}
-                      className="flex-1 h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
+                      className="min-w-0 flex-1 h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
                     />
                     <button
                       type="button"
@@ -411,7 +569,7 @@ export default function Products() {
                         const code = Math.floor(100000000000 + Math.random() * 900000000000).toString()
                         setForm({ ...form, barcode: code })
                       }}
-                      className="h-11 px-3 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-medium whitespace-nowrap"
+                      className="shrink-0 h-11 px-3 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-medium whitespace-nowrap"
                     >
                       Generate
                     </button>
@@ -438,24 +596,88 @@ export default function Products() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium text-gray-600 mb-1">Price * (Rs.)</label>
-                  <input type="number" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required step="0.01" min="0" className="w-full h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                  <label className="block text-sm font-medium text-gray-600 mb-1">Product Type</label>
+                  <select value={form.unit_type} onChange={(e) => onProductTypeChange(e.target.value)} className="w-full h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF] bg-white">
+                    <option value="unit">Unit item (piece)</option>
+                    <option value="loose">Loose item (weight)</option>
+                    <option value="dual">Dual unit (piece / weight)</option>
+                    <option value="pack">Pack item</option>
+                    <option value="multi">Multi-unit</option>
+                  </select>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-600 mb-1">Cost (Rs.)</label>
-                  <input type="number" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} step="0.01" min="0" className="w-full h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                  <label className="block text-sm font-medium text-gray-600 mb-1">Base Unit</label>
+                  <input type="text" value={form.base_unit} onChange={(e) => setForm({ ...form, base_unit: e.target.value })} placeholder="pcs, kg, g, L" className="w-full h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-sm font-medium text-gray-600 mb-1">Quantity *</label>
-                  <input type="number" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} required min="0" className="w-full h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+              {form.unit_type === 'pack' && (
+                <div className="rounded-xl border border-purple-200 bg-purple-50/60 p-3">
+                  <p className="font-medium text-gray-700 text-sm mb-2">Pack details</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">Items in 1 pack</label>
+                      <input type="number" value={packSize} onChange={(e) => handlePackSize(e.target.value)} min="1" step="1" placeholder="10" className="w-full h-10 px-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">No. of packs</label>
+                      <input type="number" value={packCount} onChange={(e) => handlePackCount(e.target.value)} min="0" step="1" placeholder="5" className="w-full h-10 px-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">Loose items</label>
+                      <input type="number" value={looseItems} onChange={(e) => handleLooseItems(e.target.value)} min="0" step="1" placeholder="0" className="w-full h-10 px-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 mt-2">
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">Item price (Rs.)</label>
+                      <input type="number" value={itemPrice} onChange={(e) => handleItemPrice(e.target.value)} min="0" step="0.01" placeholder="e.g. 12.00" className="w-full h-10 px-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">Pack price (Rs.)</label>
+                      <input type="number" value={packPrice} onChange={(e) => handlePackPrice(e.target.value)} min="0" step="0.01" placeholder="e.g. 100.00" className="w-full h-10 px-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">Low stock (pcs)</label>
+                      <input type="number" value={form.low_stock_threshold} onChange={(e) => setForm({ ...form, low_stock_threshold: e.target.value })} min="0" step="1" placeholder="e.g. 10" className="w-full h-10 px-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    {Number(packSize) > 0 ? (
+                      <>
+                        Total stock: <b>{(Number(packSize) || 0) * (Number(packCount) || 0) + (Number(looseItems) || 0)} pcs</b>
+                        <span> ({Number(packCount) || 0} pack + {Number(looseItems) || 0} items)</span>
+                      </>
+                    ) : (
+                      <span>Fill "Items in 1 pack" and "No. of packs" to calculate total stock.</span>
+                    )}
+                    <span className="text-gray-400"> · Item price and pack price are independent (pack can be cheaper).</span>
+                  </p>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-600 mb-1">Low Stock Threshold</label>
-                  <input type="number" value={form.low_stock_threshold} onChange={(e) => setForm({ ...form, low_stock_threshold: e.target.value })} min="0" className="w-full h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
-                </div>
-              </div>
+              )}
+              {form.unit_type !== 'pack' && (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-600 mb-1">Default Price (Rs.)</label>
+                      <input type="number" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} step="0.01" min="0" className="w-full h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-600 mb-1">Default Cost (Rs.)</label>
+                      <input type="number" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} step="0.01" min="0" className="w-full h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-600 mb-1">Stock Quantity * ({form.base_unit || 'pcs'})</label>
+                      <input type="number" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} required min="0" step="0.001" className="w-full h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-600 mb-1">Low Stock Threshold</label>
+                      <input type="number" value={form.low_stock_threshold} onChange={(e) => setForm({ ...form, low_stock_threshold: e.target.value })} min="0" step="0.001" className="w-full h-11 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                    </div>
+                  </div>
+                </>
+              )}
               <div className="border-t border-gray-200 pt-3 mt-2">
                 <p className="font-medium text-gray-700 text-sm mb-2">Batch / Expiry</p>
                 <div className="grid grid-cols-3 gap-3">
@@ -472,6 +694,63 @@ export default function Products() {
                     <input type="date" value={form.expiry_date} onChange={(e) => setForm({...form, expiry_date: e.target.value})} className="w-full h-11 px-3 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
                   </div>
                 </div>
+              </div>
+              <div className="border-t border-gray-200 pt-3 mt-2">
+                <div className="flex items-center justify-between mb-2">
+                  <p className="font-medium text-gray-700 text-sm">Selling Units <span className="text-xs text-gray-400 font-normal">(piece / weight / pack)</span></p>
+                  <button
+                    type="button"
+                    onClick={() => setUnits([...units, { ...emptyUnit(), is_default: units.length === 0 }])}
+                    className="text-xs px-2 py-1 rounded border border-[#6C63FF] text-[#6C63FF] hover:bg-[#6C63FF] hover:text-white font-medium"
+                  >
+                    + Add Unit
+                  </button>
+                </div>
+                {units.length === 0 ? (
+                  <p className="text-xs text-gray-400">A single default unit will be created from Base Unit + Default Price.</p>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-12 gap-1 text-[10px] text-gray-400 px-1">
+                      <span className="col-span-2">Label</span>
+                      <span className="col-span-1">Factor</span>
+                      <span className="col-span-2">Price</span>
+                      <span className="col-span-2">Cost</span>
+                      <span className="col-span-2">Barcode</span>
+                      <span className="col-span-1 text-center">Dec</span>
+                      <span className="col-span-1 text-center">Def</span>
+                      <span className="col-span-1"></span>
+                    </div>
+                    {units.map((u, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-1 items-center">
+                        <input type="text" value={u.label} onChange={(e) => updateUnit(idx, 'label', e.target.value)} placeholder="kg" className="col-span-2 h-9 px-2 border border-gray-300 rounded text-xs focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                        <input type="number" value={u.factor} onChange={(e) => updateUnit(idx, 'factor', e.target.value)} min="0.001" step="0.001" title="Base units per 1 of this unit" className="col-span-1 h-9 px-1 border border-gray-300 rounded text-xs focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                        <input type="number" value={u.price} onChange={(e) => updateUnit(idx, 'price', e.target.value)} min="0" step="0.01" className="col-span-2 h-9 px-2 border border-gray-300 rounded text-xs focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                        <input type="number" value={u.cost} onChange={(e) => updateUnit(idx, 'cost', e.target.value)} min="0" step="0.01" className="col-span-2 h-9 px-2 border border-gray-300 rounded text-xs focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                        <input type="text" value={u.barcode} onChange={(e) => updateUnit(idx, 'barcode', e.target.value)} placeholder="optional" className="col-span-2 h-9 px-2 border border-gray-300 rounded text-xs focus:outline-none focus:ring-2 focus:ring-[#6C63FF]" />
+                        <label className="col-span-1 flex flex-col items-center text-[9px] text-gray-500">
+                          <input type="checkbox" checked={u.allow_decimal} onChange={(e) => updateUnit(idx, 'allow_decimal', e.target.checked)} className="accent-[#6C63FF]" />
+                          Dec
+                        </label>
+                        <label className="col-span-1 flex flex-col items-center text-[9px] text-gray-500">
+                          <input type="radio" name="defaultUnit" checked={u.is_default} onChange={() => setUnits((prev) => prev.map((x, i) => ({ ...x, is_default: i === idx })))} className="accent-[#6C63FF]" />
+                          Def
+                        </label>
+                        <button type="button" onClick={() => setUnits(units.filter((_, i) => i !== idx))} className="col-span-1 text-red-400 hover:text-red-600 text-lg">&times;</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {units.length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-gray-500">
+                    {units.map((u, i) => (
+                      <span key={i}>
+                        1 {u.label || 'unit'} = {u.factor || 1} {form.base_unit || 'pcs'}
+                        {u.is_default ? ' (default)' : ''}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <p className="text-[11px] text-gray-400 mt-1">Factor = base units in 1 of this unit (e.g. pack = 24 pcs, 1 kg = 1000 g). Tick "Dec" to allow weight decimals. Stock is stored in {form.base_unit || 'pcs'}.</p>
               </div>
               <div className="border-t border-gray-200 pt-3 mt-2">
                 <p className="font-medium text-gray-700 text-sm mb-2">Discount Rules</p>

@@ -23,7 +23,7 @@ export default function PurchaseOrders() {
   const [suppliers, setSuppliers] = useState([])
   const [products, setProducts] = useState([])
   const [supplierId, setSupplierId] = useState('')
-  const [items, setItems] = useState([{ productId: '', productName: '', quantity: 1, unitCost: 0, isNew: false }])
+  const [items, setItems] = useState([{ productId: '', productName: '', quantity: 1, unitCost: 0, isNew: false, unitId: '', units: [] }])
   const [discount, setDiscount] = useState(0)
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -61,7 +61,7 @@ export default function PurchaseOrders() {
       setProducts([])
     }
     setSupplierId('')
-    setItems([{ productId: '', productName: '', quantity: 1, unitCost: 0, isNew: false }])
+    setItems([{ productId: '', productName: '', quantity: 1, unitCost: 0, isNew: false, unitId: '', units: [] }])
     setDiscount(0)
     setNotes('')
     setShowCreate(true)
@@ -148,12 +148,18 @@ export default function PurchaseOrders() {
     const updated = [...items]
     if (field === 'productId') {
       const prod = products.find((p) => p.id === Number(value))
+      const prodUnits = prod && Array.isArray(prod.units) ? prod.units : []
+      const defaultUnit = prodUnits.find((u) => Number(u.is_default) === 1) || prodUnits[0]
       updated[idx] = {
         ...updated[idx],
         productId: value,
         productName: prod ? prod.name : value,
         isNew: false,
-        unitCost: prod ? parseFloat(prod.cost_price || prod.price || 0) : updated[idx].unitCost,
+        units: prodUnits,
+        unitId: defaultUnit ? String(defaultUnit.id) : '',
+        unitCost: defaultUnit
+          ? parseFloat(defaultUnit.cost || 0)
+          : (prod ? parseFloat(prod.cost || prod.price || 0) : updated[idx].unitCost),
       }
     } else if (field === 'isNew') {
       updated[idx] = {
@@ -162,6 +168,15 @@ export default function PurchaseOrders() {
         quantity: 1,
         unitCost: 0,
         isNew: true,
+        unitId: '',
+        units: [],
+      }
+    } else if (field === 'unitId') {
+      const unit = (updated[idx].units || []).find((u) => String(u.id) === String(value))
+      updated[idx] = {
+        ...updated[idx],
+        unitId: value,
+        unitCost: unit ? parseFloat(unit.cost || 0) : updated[idx].unitCost,
       }
     } else if (field === 'productName') {
       updated[idx] = { ...updated[idx], productName: value }
@@ -172,7 +187,7 @@ export default function PurchaseOrders() {
   }
 
   const addItem = () => {
-    setItems([...items, { productId: '', productName: '', quantity: 1, unitCost: 0, isNew: false }])
+    setItems([...items, { productId: '', productName: '', quantity: 1, unitCost: 0, isNew: false, unitId: '', units: [] }])
   }
 
   const removeItem = (idx) => {
@@ -191,6 +206,7 @@ export default function PurchaseOrders() {
         items: items.map((i) => ({
           product_id: i.isNew ? null : Number(i.productId),
           product_name: i.isNew ? i.productName.trim() : null,
+          unit_id: i.isNew || !i.unitId ? undefined : Number(i.unitId),
           quantity: Number(i.quantity),
           unit_cost: Number(i.unitCost),
         })),
@@ -346,9 +362,9 @@ export default function PurchaseOrders() {
                               {(po.items || []).map((item, i) => (
                                 <tr key={i}>
                                   <td className="py-1 text-gray-700">{item.product_name}</td>
-                                  <td className="py-1 text-right text-gray-600">{item.quantity}</td>
+                                  <td className="py-1 text-right text-gray-600">{item.quantity}{item.unit_label ? ` ${item.unit_label}` : ''}</td>
                                   <td className="py-1 text-right text-gray-600">Rs. {parseFloat(item.unit_cost || item.unitCost || 0).toFixed(2)}</td>
-                                  <td className="py-1 text-right text-gray-700 font-medium">Rs. {((item.quantity || 0) * parseFloat(item.unit_cost || item.unitCost || 0)).toFixed(2)}</td>
+                                  <td className="py-1 text-right text-gray-700 font-medium">Rs. {(item.subtotal !== undefined && item.subtotal !== null ? parseFloat(item.subtotal) : (item.quantity || 0) * parseFloat(item.unit_cost || item.unitCost || 0)).toFixed(2)}</td>
                                 </tr>
                               ))}
                             </tbody>
@@ -440,6 +456,19 @@ export default function PurchaseOrders() {
                               ))}
                             </select>
                           )}
+                          {item.units && item.units.length > 1 && (
+                            <select
+                              value={item.unitId}
+                              onChange={(e) => handleItemChange(idx, 'unitId', e.target.value)}
+                              className="mt-1 w-full h-8 px-2 border border-gray-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
+                            >
+                              {item.units.map((u) => (
+                                <option key={u.id} value={u.id}>
+                                  {u.label}{Number(u.factor) !== 1 ? ` (×${u.factor})` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                           <button
                             onClick={() => handleItemChange(idx, 'isNew', true)}
                             className="text-xs text-[#6C63FF] hover:underline mt-1"
@@ -451,7 +480,8 @@ export default function PurchaseOrders() {
                         <td className="py-1 px-2">
                           <input
                             type="number"
-                            min="1"
+                            min="0.001"
+                            step="0.001"
                             value={item.quantity}
                             onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)}
                             className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm text-center focus:outline-none focus:ring-2 focus:ring-[#6C63FF] focus:border-transparent"
@@ -555,9 +585,9 @@ export default function PurchaseOrders() {
                 {(showDetail.items || []).map((item, idx) => (
                   <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-gray-50'}>
                     <td className="py-2 px-2 text-gray-800">{item.product_name}</td>
-                    <td className="py-2 px-2 text-center text-gray-600">{item.quantity}</td>
+                    <td className="py-2 px-2 text-center text-gray-600">{item.quantity}{item.unit_label ? ` ${item.unit_label}` : ''}</td>
                     <td className="py-2 px-2 text-right text-gray-600">Rs. {parseFloat(item.unit_cost || item.unitCost || 0).toFixed(2)}</td>
-                    <td className="py-2 px-2 text-right font-medium">Rs. {((item.quantity || 0) * parseFloat(item.unit_cost || item.unitCost || 0)).toFixed(2)}</td>
+                    <td className="py-2 px-2 text-right font-medium">Rs. {(item.subtotal !== undefined && item.subtotal !== null ? parseFloat(item.subtotal) : (item.quantity || 0) * parseFloat(item.unit_cost || item.unitCost || 0)).toFixed(2)}</td>
                   </tr>
                 ))}
               </tbody>
