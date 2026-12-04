@@ -52,7 +52,7 @@ Default URLs:
 | POS server (local) | `http://localhost:3000` |
 | POS server (network) | `http://SERVER_PC_IP:3000` |
 
-Default logins (created by seed):
+Default logins (created automatically on first run):
 
 | Role | Username | Password |
 |------|----------|----------|
@@ -154,6 +154,31 @@ Vite runs on http://localhost:5173 and proxies `/api` to `http://localhost:3000`
 ---
 
 # Part B — License system and admin key management
+
+## B0. Key management — where keys live, local vs web
+
+Product keys are stored **online** in the license database (TiDB Cloud) behind
+the Vercel API. They are **not** stored in the POS app and **not** in the shop's
+local MySQL. So creating/listing/deactivating keys needs an Internet
+connection, but it does **not** need the POS app or local MySQL to be running.
+
+There are two ways to manage keys. Both do the same thing and use the same
+`ADMIN_SECRET`:
+
+| | Local (command line) | Web (browser) |
+|---|---|---|
+| Where | Developer PC with the project + Node.js | Any device with a browser |
+| Open | `node admin.js ...` in `F:\Dev\posapp` | `https://poscl-ser-license-api-vercel.vercel.app/admin` |
+| Needs project files | Yes | No |
+| Needs Node.js | Yes | No |
+| Needs admin secret | Built in (`posadmin2024`) | Type it on the page |
+| Best for | Developer, bulk work, scripting | Quick checks from any PC or phone |
+
+> The **installed POS app on the customer PC cannot create or manage keys.**
+> It only stores its own key and asks the online API to validate it. Key
+> creation is always done by the developer through one of the two methods above.
+
+Default admin secret: `posadmin2024` (set `ADMIN_SECRET` in Vercel to change it).
 
 ## B1. How the license flow works
 
@@ -371,6 +396,28 @@ Base URL: `https://poscl-ser-license-api-vercel.vercel.app/api`
 ---
 
 # Part C — Installing the Server app (end user)
+
+## C0. What you need on the target PC (quick answer)
+
+To install the POS **Server** on another Windows PC you need:
+
+| Requirement | Needed? | Notes |
+|---|---|---|
+| `Pixel Art POS Server Setup 2.0.0.exe` | Yes | The only file needed to install the app |
+| Windows 10/11 PC | Yes | 64-bit recommended |
+| MySQL server running on that PC | Yes | **Not included** in the installer. Install WAMP or MySQL 8 as a Windows service. The app auto-creates the `pos_system` database on first start |
+| Internet connection | Yes | Needed for license validation on first activation and on each start |
+| A valid product key | Yes | One key per PC. Create it with `admin.js` (local) or the `/admin` web page, then give it to the customer |
+| Node.js | No | Not needed on the customer PC; the installer bundles what the app needs |
+| License API / TiDB | No install | Already hosted on Vercel; the app just calls the URL in its config |
+| Firewall port 3000 open | Only if clients connect | Needed when phones/other PCs use this server |
+
+**Short answer:** the app itself installs from the single `.exe`, but the PC
+must already have a **MySQL server running**, an **Internet connection**, and a
+**valid product key**. Node.js is **not** required.
+
+> The installer does **not** bundle MySQL. If MySQL/WAMP is not running, the
+> app exits with "MySQL Connection Failed".
 
 ## C1. Prerequisites on the Server PC
 
@@ -616,10 +663,12 @@ Check in this order:
 - Use `http://` not `https://`.
 - Ensure the frontend is built (`frontend\dist\index.html` exists), then rebuild.
 
-## F4. `npm run seed` errors
+## F4. Database / seed errors
 
 - MySQL not running, or `backend\.env` DB settings are wrong.
-- Create the database `pos_system` first.
+- The app normally auto-creates `pos_system` on first start. If it cannot
+  (for example the DB user has no CREATE permission), create the database
+  manually and run `npm run seed`.
 
 ## F5. Environment variable reference
 
