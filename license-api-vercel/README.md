@@ -20,6 +20,25 @@ The admin secret defaults to `posadmin2024` (override with `ADMIN_SECRET`).
 
 ---
 
+## Web admin dashboard (no command line)
+
+After deploying, open:
+
+```
+https://YOUR-APP.vercel.app/admin
+```
+
+Enter the admin secret (`posadmin2024`). From the browser you can:
+
+- Generate a new product key
+- View licenses, activations, and blacklist
+- Deactivate / reactivate / cleanup / delete a key
+
+The secret is kept only in the browser tab's session storage and sent over HTTPS.
+The page itself is public, but no action works without the correct secret.
+
+---
+
 ## 1. Create the TiDB Cloud database
 
 1. Go to https://tidbcloud.com and sign up / log in.

@@ -26,7 +26,7 @@ module.exports = async (req, res) => {
 
     return send(res, {
       valid: true,
-      message: 'Key deactivated. Server will stop on next boot.',
+      message: 'Key deactivated. The customer app will enter limited mode on next start.',
       affected_macs: activations.map((a) => a.mac_address),
     });
   } catch (err) {

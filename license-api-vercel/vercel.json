@@ -5,6 +5,8 @@
     }
   },
   "rewrites": [
+    { "source": "/admin", "destination": "/admin.html" },
+    { "source": "/admin/", "destination": "/admin.html" },
     { "source": "/api/validate.php", "destination": "/api/validate" },
     { "source": "/api/register.php", "destination": "/api/register" },
     { "source": "/api/deactivate.php", "destination": "/api/deactivate" },
