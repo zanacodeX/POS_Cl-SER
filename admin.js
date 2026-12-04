@@ -3,7 +3,7 @@ const path = require('path');
 const bypassPath = path.join(__dirname, 'backend', 'services', 'infinityfree-bypass.js');
 const { requestWithAntiBotBypass } = require(bypassPath);
 
-const API_URL = process.env.LICENSE_API_URL || 'http://if042362043.infinityfreeapp.com/api';
+const API_URL = process.env.LICENSE_API_URL || 'https://poscl-ser-license-api-vercel.vercel.app/api';
 const ADMIN_SECRET = process.env.ADMIN_SECRET || 'posadmin2024';
 
 const cmd = process.argv[2];

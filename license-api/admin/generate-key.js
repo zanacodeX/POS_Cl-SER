@@ -4,7 +4,7 @@
 const https = require('https');
 const http = require('http');
 
-const API_URL = process.env.LICENSE_API_URL || 'http://localhost/api';
+const API_URL = process.env.LICENSE_API_URL || 'https://poscl-ser-license-api-vercel.vercel.app/api';
 const ADMIN_SECRET = process.env.ADMIN_SECRET || 'posadmin2024';
 
 const company = process.argv[2];

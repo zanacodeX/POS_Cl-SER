@@ -102,7 +102,7 @@ async function onlineValidate() {
     }
   }
 
-  const apiUrl = process.env.LICENSE_API_URL || 'http://localhost/api';
+  const apiUrl = process.env.LICENSE_API_URL || 'https://poscl-ser-license-api-vercel.vercel.app/api';
 
   if (!productKey) {
     throw new Error('PRODUCT_KEY_NOT_SET');
@@ -138,7 +138,7 @@ function getLicenseKey() {
 }
 
 async function registerProductKey(productKey) {
-  const apiUrl = process.env.LICENSE_API_URL || 'http://localhost/api';
+  const apiUrl = process.env.LICENSE_API_URL || 'https://poscl-ser-license-api-vercel.vercel.app/api';
   const mac = getMacAddress();
   const data = JSON.stringify({ key: productKey, mac });
   const registerUrl = apiUrl.replace(/\/+$/, '') + '/register.php';
